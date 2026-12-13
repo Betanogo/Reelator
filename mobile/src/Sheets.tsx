@@ -7,6 +7,7 @@ import { TRANSITIONS, TRANSITION_MAP } from '@shared/engine/transitions'
 import { thumbs } from '@shared/engine/thumbs'
 import { Seg, Slider, pct100, secs, signed100 } from '@shared/components/controls'
 import { MobileExportProgress, cleanExports, exportOnPhone } from './exportMobile'
+import { reportBackgroundProgress, startBackgroundExport, stopBackgroundExport } from './background'
 import { IconCheck, IconDownload, IconReset, IconShare } from './micons'
 
 /** True while an export is running (blocks closing the sheet). */
@@ -340,12 +341,17 @@ function ExportSheet({ busyRef }: { busyRef: React.MutableRefObject<boolean> }) 
     exportState.busy = true
     setPhase('running')
     setProg(null)
-    let lock: { release(): Promise<void> } | null = null
-    try { lock = await (navigator as Navigator & { wakeLock?: { request(t: string): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen') ?? null } catch { /* optional */ }
+    // keep running when the app goes to the background (media notification + wake lock)
+    const bgStarted = startBackgroundExport(project.name || 'Reelator')
+    let outcome: 'done' | 'error' | 'cancelled' = 'error'
     try {
       await cleanExports(1)
-      const r = await exportOnPhone(project, { shortSide, fps, quality }, setProg, () => cancelled.current)
-      if (r === 'cancelled') { setPhase('setup'); return }
+      const r = await exportOnPhone(project, { shortSide, fps, quality }, (pr) => {
+        setProg(pr)
+        reportBackgroundProgress((pr.frame / pr.total) * 100)
+      }, () => cancelled.current)
+      if (r === 'cancelled') { outcome = 'cancelled'; setPhase('setup'); return }
+      outcome = 'done'
       setResult(r)
       setPhase('done')
     } catch (e) {
@@ -355,7 +361,8 @@ function ExportSheet({ busyRef }: { busyRef: React.MutableRefObject<boolean> }) 
     } finally {
       busyRef.current = false
       exportState.busy = false
-      lock?.release().catch(() => {})
+      await bgStarted.catch(() => {})
+      stopBackgroundExport(outcome)
     }
   }
 
@@ -386,7 +393,7 @@ function ExportSheet({ busyRef }: { busyRef: React.MutableRefObject<boolean> }) 
     const pct = prog ? (prog.frame / prog.total) * 100 : 0
     return (
       <>
-        <div className="note">{prog?.stage === 'audio' || !prog ? '오디오 준비 중…' : prog.stage === 'finishing' ? '마무리 중…' : '영상 만드는 중… 화면을 켜 둔 채로 앱을 벗어나지 마세요'}</div>
+        <div className="note">{prog?.stage === 'audio' || !prog ? '오디오 준비 중…' : prog.stage === 'finishing' ? '마무리 중…' : '영상 만드는 중… 다른 앱을 써도 계속 진행돼요'}</div>
         <div className="progress"><div style={{ width: `${pct}%` }} /></div>
         <div className="export-meta">
           <span>{Math.floor(pct)}%</span>

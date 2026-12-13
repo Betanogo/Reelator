@@ -1,5 +1,5 @@
 // Offline support: app shell is cached; network first for the page so updates arrive.
-const CACHE = 'reelator-v1'
+const CACHE = 'reelator-v2'
 
 self.addEventListener('install', (e) => {
   self.skipWaiting()
@@ -23,4 +23,13 @@ self.addEventListener('fetch', (e) => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(req, copy)) }
     return r
   })))
+})
+
+// tapping the "video ready" notification brings the app back
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) if ('focus' in c) return c.focus()
+    return self.clients.openWindow('./')
+  }))
 })
