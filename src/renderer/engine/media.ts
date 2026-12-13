@@ -9,6 +9,35 @@ export class MediaPool {
   private images = new Map<string, HTMLImageElement>()
   private audios = new Map<string, HTMLAudioElement>()
 
+  /**
+   * Draw video frames into a 2D canvas before they go to WebGL. Chrome tone-maps HDR
+   * (HLG/PQ) video when drawing to a 2D canvas but not on a direct WebGL upload, where
+   * phone HDR clips come out blown-out. The phone app turns this on.
+   */
+  static via2d = false
+  private frameCanvases = new Map<string, { c: HTMLCanvasElement; ctx: CanvasRenderingContext2D; t: number }>()
+
+  /** Copy the element's current frame into a 2D canvas (only when it changed). */
+  frameCanvas(key: string, v: HTMLVideoElement): HTMLCanvasElement | null {
+    if (v.readyState < 2 || !v.videoWidth) return null
+    let f = this.frameCanvases.get(key)
+    const s = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight))
+    const w = Math.max(2, Math.round(v.videoWidth * s)), h = Math.max(2, Math.round(v.videoHeight * s))
+    if (!f) {
+      const c = document.createElement('canvas')
+      const ctx = c.getContext('2d', { alpha: false })
+      if (!ctx) return null
+      f = { c, ctx, t: -1 }
+      this.frameCanvases.set(key, f)
+    }
+    if (f.c.width !== w || f.c.height !== h) { f.c.width = w; f.c.height = h; f.t = -1 }
+    if (!v.paused || v.currentTime !== f.t) {
+      f.ctx.drawImage(v, 0, 0, w, h)
+      f.t = v.currentTime
+    }
+    return f.c
+  }
+
   /** `onFrame` is called whenever an element has a new frame to show (load / seek done). */
   constructor(private muted: boolean, private onFrame?: () => void) {}
 
@@ -62,7 +91,7 @@ export class MediaPool {
   /** Drop elements whose clip no longer exists; returns removed keys. */
   prune(keep: Set<string>): string[] {
     const removed: string[] = []
-    for (const [k, v] of this.videos) if (!keep.has(k)) { v.pause(); v.removeAttribute('src'); v.load(); this.videos.delete(k); removed.push(k) }
+    for (const [k, v] of this.videos) if (!keep.has(k)) { v.pause(); v.removeAttribute('src'); v.load(); this.videos.delete(k); this.frameCanvases.delete(k); removed.push(k) }
     for (const [k, a] of this.audios) if (!keep.has(k)) { a.pause(); a.removeAttribute('src'); a.load(); this.audios.delete(k) }
     return removed
   }
@@ -91,6 +120,10 @@ export function layerFor(l: ClipLayout, media: MediaItem | undefined, pool: Medi
   }
   const v = pool.video(c.id, media.path)
   const ok = v.readyState >= 2
+  if (MediaPool.via2d) {
+    const fc = ok && !v.seeking ? pool.frameCanvas(c.id, v) : null
+    return { key: `vid:${c.id}`, source: fc, srcW: v.videoWidth || media.width, srcH: v.videoHeight || media.height, ready: !!fc, transform, filter }
+  }
   return { key: `vid:${c.id}`, source: ok ? v : null, srcW: v.videoWidth || media.width, srcH: v.videoHeight || media.height, ready: ok && !v.seeking, transform, filter }
 }
 

@@ -3,6 +3,7 @@ import { useEditor } from '@shared/model/store'
 import { computeLayout, formatTime } from '@shared/model/timeline'
 import { ASPECTS, uid } from '@shared/model/types'
 import { PreviewEngine } from '@shared/engine/preview'
+import { MediaPool } from '@shared/engine/media'
 import { MobileTimeline } from './MobileTimeline'
 import { SheetKind, Sheets, exportState } from './Sheets'
 import { pickFiles, storeFiles } from './platform'
@@ -15,6 +16,7 @@ import {
 
 PreviewEngine.shortSide = 540
 PreviewEngine.scrub = new MobileScrubber()
+MediaPool.via2d = true
 
 /** Pick files and put them on the timeline (videos/photos on the main track, music on the audio track). */
 export async function importAndPlace(accept?: string): Promise<void> {
