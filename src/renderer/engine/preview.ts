@@ -105,9 +105,10 @@ export class PreviewEngine {
       }
       this.lastPlayhead = t
       useEditor.setState({ playhead: t })
-    } else if (t !== this.lastDrawnT) {
+    } else if ((st.previewTime ?? t) !== this.lastDrawnT) {
       this.lastScrubAt = now
     }
+    if (!st.playing && st.previewTime !== null) t = Math.max(0, Math.min(st.previewTime, layout.total))
     const playing = st.playing && t < layout.total
     this.wasPlaying = playing
     const scrubbing = !playing && now - this.lastScrubAt < SCRUB_IDLE_MS

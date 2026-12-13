@@ -12,6 +12,8 @@ interface EditorState {
   filePath: string | null
   dirty: boolean
   playhead: number
+  /** While set (e.g. during a trim), the paused preview shows this time instead of the playhead. */
+  previewTime: number | null
   playing: boolean
   selection: Selection
   zoom: number // px per second
@@ -81,6 +83,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   filePath: null,
   dirty: false,
   playhead: 0,
+  previewTime: null,
   playing: false,
   selection: null,
   zoom: 60,

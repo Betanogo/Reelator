@@ -5,6 +5,36 @@ import { AudioClip } from '@shared/model/types'
 import { FILTER_MAP } from '@shared/engine/filters'
 import { IconMusic, IconPlus, IconTransition } from './micons'
 
+const LONG_PRESS_MS = 380
+const SNAP_PX = 12
+const TILE = 54
+const SLOT = TILE + 8
+
+/** The shrunken clip row shown while dragging a clip to a new position. */
+function ReorderRow({ state }: { state: { from: number; fingerX: number; offset: number } }) {
+  const clips = useEditor((s) => s.project.clips)
+  const media = useEditor((s) => s.project.media)
+  const byId = new Map(media.map((m) => [m.id, m]))
+  const n = clips.length
+  const target = Math.max(0, Math.min(n - 1, Math.floor((state.fingerX - state.offset) / SLOT)))
+  // order of the other clips with a gap at `target`
+  const others = clips.map((c, i) => ({ c, i })).filter((o) => o.i !== state.from)
+  const thumb = (id: string) => {
+    const m = byId.get(id)
+    return m?.thumbnail ? `url("${m.thumbnail}")` : undefined
+  }
+  return (
+    <div className="m-reorder">
+      {others.map((o, k) => {
+        const slot = k >= target ? k + 1 : k
+        return <div key={o.c.id} className="m-tile" style={{ left: state.offset + slot * SLOT + 4, backgroundImage: thumb(o.c.mediaId) }} />
+      })}
+      <div className="m-tile drag" style={{ left: state.fingerX - TILE / 2, backgroundImage: thumb(clips[state.from].mediaId) }} />
+      <div className="m-reorder-hint">놓으면 이 위치로 옮겨져요</div>
+    </div>
+  )
+}
+
 /**
  * CapCut-style timeline: the playhead stays in the middle and the tracks scroll under it.
  * Scrolling scrubs; pinch zooms; tap selects; white handles trim.
@@ -19,7 +49,92 @@ export function MobileTimeline({ onAdd, onAddAudio }: { onAdd(): void; onAddAudi
   const rulerRef = useRef<HTMLCanvasElement>(null)
   const [half, setHalf] = useState(180)
   const programmatic = useRef(false)
+  const reorderActive = useRef(false)
+  const [trimInfo, setTrimInfo] = useState<{ index: number; edge: 'l' | 'r'; shift: number; dur: number } | null>(null)
+  /** Horizontal offset that holds clips still during a left trim. */
+  const selClipId = selection?.type === 'clip' ? selection.id : null
+  const shiftFor = (index: number) => (trimInfo && trimInfo.edge === 'l' && index >= trimInfo.index ? trimInfo.shift : 0)
+  const [reorder, setReorder] = useState<{ from: number; fingerX: number; offset: number } | null>(null)
   const st = useEditor.getState()
+
+  // While reordering, stop the timeline from scrolling under the finger.
+  useEffect(() => {
+    const el = scrollRef.current!
+    const block = (e: TouchEvent) => { if (reorderActive.current && e.cancelable) e.preventDefault() }
+    el.addEventListener('touchmove', block, { passive: false })
+    return () => el.removeEventListener('touchmove', block)
+  }, [])
+
+  /** Long press on a clip (CapCut style): clips shrink to tiles, drag one to a new place. */
+  const onClipPointerDown = (e: React.PointerEvent, index: number) => {
+    if (e.button !== 0) return
+    const x0 = e.clientX, y0 = e.clientY
+    const box = scrollRef.current!.getBoundingClientRect()
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let raf = 0
+    let finger = x0 - box.left
+    let offset = 0
+
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      cancelAnimationFrame(raf)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+    }
+    const move = (ev: PointerEvent) => {
+      if (!reorderActive.current) {
+        // moved before the long press fired → it's a normal scroll
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) cleanup()
+        return
+      }
+      finger = ev.clientX - box.left
+      setReorder({ from: index, fingerX: finger, offset })
+    }
+    const edgeScroll = () => {
+      // push the tile row when the finger sits near an edge
+      const w = box.width
+      const n = useEditor.getState().project.clips.length
+      const rowW = n * SLOT
+      if (finger < 48 && offset < 16) offset = Math.min(16, offset + 6)
+      else if (finger > w - 48 && offset + rowW > w - 16) offset = Math.max(w - 16 - rowW, offset - 6)
+      setReorder({ from: index, fingerX: finger, offset })
+      raf = requestAnimationFrame(edgeScroll)
+    }
+    const finish = (commit: boolean) => {
+      cleanup()
+      if (!reorderActive.current) return
+      reorderActive.current = false
+      setReorder((r) => {
+        if (commit && r) {
+          const n = useEditor.getState().project.clips.length
+          const k = Math.max(0, Math.min(n - 1, Math.floor((r.fingerX - r.offset) / SLOT)))
+          if (k !== r.from) {
+            const id = useEditor.getState().project.clips[r.from].id
+            useEditor.getState().moveClip(r.from, k > r.from ? k + 1 : k)
+            useEditor.getState().select({ type: 'clip', id })
+          }
+        }
+        return null
+      })
+    }
+    const up = () => finish(true)
+    const cancel = () => finish(false)
+
+    timer = setTimeout(() => {
+      timer = null
+      reorderActive.current = true
+      useEditor.getState().setPlaying(false)
+      try { navigator.vibrate?.(15) } catch { /* not supported */ }
+      // put the pressed clip's tile right under the finger
+      offset = finger - index * SLOT - SLOT / 2
+      setReorder({ from: index, fingerX: finger, offset })
+      raf = requestAnimationFrame(edgeScroll)
+    }, LONG_PRESS_MS)
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+  }
 
   useLayoutEffect(() => {
     const el = scrollRef.current!
@@ -112,6 +227,11 @@ export function MobileTimeline({ onAdd, onAddAudio }: { onAdd(): void; onAddAudi
   useEffect(drawRuler)
 
   // ------------------------------------------------------------ trimming
+  /**
+   * CapCut-style trim: the grabbed edge follows the finger while the rest of the timeline
+   * stays where it is (the gap closes when you let go), the preview shows the frame at the
+   * cut, and the edge snaps to the playhead with a little buzz.
+   */
   const trimClip = (e: React.PointerEvent, l: ClipLayout, edge: 'l' | 'r') => {
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -119,24 +239,55 @@ export function MobileTimeline({ onAdd, onAddAudio }: { onAdd(): void; onAddAudi
     const isImage = media?.kind === 'image'
     const maxOut = isImage ? Infinity : media?.duration ?? l.clip.out
     const orig = { in: l.clip.in, out: l.clip.out }
+    const dur0 = orig.out - orig.in
+    const playhead = useEditor.getState().playhead
     const x0 = e.clientX
+    let snapped = false
+    st.setPlaying(false)
     st.beginGesture()
     const target = e.currentTarget
+
     const move = (ev: PointerEvent) => {
-      const d = (ev.clientX - x0) / useEditor.getState().zoom
-      st.mutate((p) => {
-        const c = p.clips.find((y) => y.id === l.clip.id)
-        if (!c) return
-        if (edge === 'r') c.out = Math.min(maxOut, Math.max(orig.in + MIN_CLIP, orig.out + d))
-        else if (isImage) c.out = Math.max(MIN_CLIP, orig.out - d)
-        else c.in = Math.max(0, Math.min(orig.out - MIN_CLIP, orig.in + d))
-      })
+      const z = useEditor.getState().zoom
+      let d = (ev.clientX - x0) / z
+      const snapDist = SNAP_PX / z
+      let nowSnapped = false
+      if (edge === 'r') {
+        // edge sits at start + dur; snap that to the playhead
+        const edgeT = l.start + dur0 + d
+        if (Math.abs(edgeT - playhead) < snapDist) { d = playhead - l.start - dur0; nowSnapped = true }
+        const dur = Math.min(maxOut - orig.in, Math.max(MIN_CLIP, dur0 + d))
+        st.mutate((p) => { const c = p.clips.find((y) => y.id === l.clip.id); if (c) c.out = orig.in + dur })
+        useEditor.setState({ previewTime: l.start + dur - 0.001 })
+        setTrimInfo({ index: l.index, edge, shift: 0, dur })
+      } else {
+        // left edge is drawn at start + d (the timeline is held still until release)
+        const edgeT = l.start + d
+        if (Math.abs(edgeT - playhead) < snapDist) { d = playhead - l.start; nowSnapped = true }
+        const lo = isImage ? -Infinity : -orig.in // can extend back to the start of the source
+        d = Math.max(lo, Math.min(dur0 - MIN_CLIP, d))
+        st.mutate((p) => {
+          const c = p.clips.find((y) => y.id === l.clip.id)
+          if (!c) return
+          if (isImage) c.out = orig.out - d
+          else c.in = orig.in + d
+        })
+        useEditor.setState({ previewTime: l.start + 0.001 })
+        setTrimInfo({ index: l.index, edge, shift: d * z, dur: dur0 - d })
+      }
+      if (nowSnapped && !snapped) { try { navigator.vibrate?.(10) } catch { /* ignore */ } }
+      snapped = nowSnapped
     }
     const up = () => {
       target.removeEventListener('pointermove', move as EventListener)
       target.removeEventListener('pointerup', up)
       target.removeEventListener('pointercancel', up)
       st.endGesture()
+      // land on the new cut so the preview keeps showing it
+      const lay = computeLayout(useEditor.getState().project).items[l.index]
+      useEditor.setState({ previewTime: null })
+      if (lay) useEditor.getState().setPlayhead(edge === 'l' ? lay.start : Math.max(lay.start, lay.end - 1 / 30))
+      setTrimInfo(null)
     }
     target.addEventListener('pointermove', move as EventListener)
     target.addEventListener('pointerup', up)
@@ -193,10 +344,13 @@ export function MobileTimeline({ onAdd, onAddAudio }: { onAdd(): void; onAddAudi
               const filterName = l.clip.filter.preset ? FILTER_MAP.get(l.clip.filter.preset)?.name : null
               return (
                 <div key={l.clip.id} className={`m-clip ${sel ? 'sel' : ''}`}
-                  style={{ left: x(l.start), width: Math.max(6, l.duration * zoom), zIndex: sel ? 5 : l.index + 1,
+                  style={{ left: x(l.start) + shiftFor(l.index), width: Math.max(6, l.duration * zoom), zIndex: sel ? 5 : l.index + 1,
                     backgroundImage: m?.thumbnail ? `url("${m.thumbnail}")` : undefined }}
-                  onClick={(e) => { e.stopPropagation(); st.select(sel ? null : { type: 'clip', id: l.clip.id }) }}>
+                  onPointerDown={(e) => onClipPointerDown(e, l.index)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onClick={(e) => { e.stopPropagation(); if (!reorder) st.select(sel ? null : { type: 'clip', id: l.clip.id }) }}>
                   <div className="lbl">{formatShort(l.duration)}</div>
+                  {trimInfo?.index === l.index && <div className={`m-trim-tip ${trimInfo.edge}`}>{trimInfo.dur.toFixed(1)}s</div>}
                   {filterName && <div className="badge">{filterName}</div>}
                   {sel && <>
                     <div className="m-handle l" onPointerDown={(e) => trimClip(e, l, 'l')} onClick={(e) => e.stopPropagation()} />
@@ -211,16 +365,16 @@ export function MobileTimeline({ onAdd, onAddAudio }: { onAdd(): void; onAddAudi
               const sel = selection?.type === 'transition' && selection.id === l.clip.id
               return (
                 <div key={`j${l.clip.id}`}>
-                  {l.transOut > 0 && <div className="m-trans-span" style={{ left: x(next.start), width: l.transOut * zoom }} />}
+                  {l.transOut > 0 && <div className="m-trans-span" style={{ left: x(next.start) + shiftFor(next.index), width: l.transOut * zoom }} />}
                   <button className={`m-junction ${has ? 'has' : ''} ${sel ? 'sel' : ''}`}
-                    style={{ left: x(next.start + l.transOut / 2) }}
+                    style={{ left: x(next.start + l.transOut / 2) + shiftFor(next.index), visibility: trimInfo || selClipId === l.clip.id || selClipId === next.clip.id ? 'hidden' : undefined }}
                     onClick={(e) => { e.stopPropagation(); st.select({ type: 'transition', id: l.clip.id }) }}>
                     {has ? <IconTransition size={14} /> : <span style={{ width: 8, height: 2, background: '#222', display: 'block' }} />}
                   </button>
                 </div>
               )
             })}
-            <button className="m-add" style={{ left: x(layout.mainEnd) + 14 }} onClick={(e) => { e.stopPropagation(); onAdd() }} aria-label="미디어 추가">
+            <button className="m-add" style={{ left: x(layout.mainEnd) + 14 + shiftFor(items.length - 1) }} onClick={(e) => { e.stopPropagation(); onAdd() }} aria-label="미디어 추가">
               <IconPlus size={24} />
             </button>
           </div>
@@ -253,7 +407,8 @@ export function MobileTimeline({ onAdd, onAddAudio }: { onAdd(): void; onAddAudi
           </div>
         </div>
       </div>
-      <div className="m-playhead" />
+      {!reorder && <div className="m-playhead" />}
+      {reorder && <ReorderRow state={reorder} />}
     </div>
   )
 }

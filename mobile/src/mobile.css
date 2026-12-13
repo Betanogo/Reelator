@@ -82,13 +82,21 @@ input, select { font: inherit; color: inherit; }
 .m-clip::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.45), transparent 45%); pointer-events: none; }
 .m-clip .lbl { position: absolute; left: 6px; top: 3px; right: 6px; z-index: 1; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; pointer-events: none; }
 .m-clip .badge { position: absolute; left: 6px; bottom: 4px; z-index: 1; font-size: 10px; background: rgba(0,0,0,.55); border-radius: 4px; padding: 1px 5px; pointer-events: none; }
+.m-clip { -webkit-touch-callout: none; }
+.m-trim-tip { position: absolute; top: -26px; z-index: 8; padding: 2px 7px; border-radius: 6px; background: #fff; color: #111; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
+.m-trim-tip.l { left: -16px; }
+.m-trim-tip.r { right: -16px; }
+.m-reorder { position: absolute; inset: 0; z-index: 30; background: rgba(11, 11, 16, .92); touch-action: none; }
+.m-tile { position: absolute; top: 40px; width: 54px; height: 54px; border-radius: 9px; background: var(--clip) center / cover no-repeat; transition: left .14s ease-out; box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+.m-tile.drag { top: 32px; width: 54px; height: 70px; transition: none; box-shadow: 0 10px 24px rgba(0,0,0,.6), inset 0 0 0 2px #fff; z-index: 2; }
+.m-reorder-hint { position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; color: var(--muted); font-size: 12px; }
 .m-clip.sel { box-shadow: inset 0 0 0 2px #fff; z-index: 5; overflow: visible; }
 .m-clip.audio-clip { background: var(--audio); }
 .m-clip.audio-clip .wave { position: absolute; inset: 14px 0 0 0; opacity: .5; background: repeating-linear-gradient(90deg, #46d6b3 0 2px, transparent 2px 4px); }
 .m-clip .fade { position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 1; }
 .m-clip .fade.in { left: 0; background: linear-gradient(to right, rgba(0,0,0,.6), transparent); }
 .m-clip .fade.out { right: 0; background: linear-gradient(to left, rgba(0,0,0,.6), transparent); }
-.m-handle { position: absolute; top: 0; bottom: 0; width: 22px; z-index: 6; touch-action: none; display: grid; place-items: center; background: #fff; }
+.m-handle { position: absolute; top: 0; bottom: 0; width: 22px; z-index: 9; touch-action: none; display: grid; place-items: center; background: #fff; }
 .m-handle::before { content: ''; width: 3px; height: 40%; border-radius: 2px; background: #333; }
 .m-handle.l { left: -16px; border-radius: 7px 0 0 7px; }
 .m-handle.r { right: -16px; border-radius: 0 7px 7px 0; }
