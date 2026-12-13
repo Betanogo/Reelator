@@ -53,6 +53,19 @@ export function Editor({ onClose }: { onClose(): void }) {
   const canRedo = useEditor((s) => s.future.length > 0)
   const [sheet, setSheet] = useState<SheetKind | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState({ w: 0, h: 0 })
+  // Fit the canvas inside the preview area ourselves: CSS max-height alone let tall (9:16)
+  // canvases overflow under the timeline, which made centred clips look low.
+  useEffect(() => {
+    const el = previewRef.current!
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth - 24, h: el.clientHeight - 12 }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const [ar, br] = ASPECTS[project.settings.aspect]
+  const scale = box.w > 0 && box.h > 0 ? Math.min(box.w / ar, box.h / br) : 0
+  const fit = { w: Math.floor(ar * scale), h: Math.floor(br * scale) }
   const total = useMemo(() => computeLayout(project).total, [project])
   const empty = project.clips.length === 0 && project.audio.length === 0
   const st = useEditor.getState()
@@ -150,8 +163,8 @@ export function Editor({ onClose }: { onClose(): void }) {
         <button className="export-btn" disabled={empty} onClick={() => openSheet('export')}>내보내기</button>
       </div>
 
-      <div className="m-preview" onClick={() => !empty && st.setPlaying(!st.playing)}>
-        <canvas ref={canvasRef} style={{ aspectRatio: `${ASPECTS[project.settings.aspect][0]} / ${ASPECTS[project.settings.aspect][1]}` }} />
+      <div className="m-preview" ref={previewRef} onClick={() => !empty && st.setPlaying(!st.playing)}>
+        <canvas ref={canvasRef} style={{ width: fit.w, height: fit.h }} />
         {empty && <div className="hint">아래 ＋ 버튼으로 영상이나 사진을 추가하세요</div>}
       </div>
 
